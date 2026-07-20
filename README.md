@@ -19,12 +19,31 @@ add `~/dev/ai-dev-kit` as a plugin source, or symlink it into your plugins direc
 ```sh
 kit init  ~/code/my-repo --dry-run   # show the plan
 kit init  ~/code/my-repo             # write it
+kit diff  ~/code/my-repo             # read-only: what the kit has that you do not
 kit check ~/code/my-repo             # CI guard
 kit sync  ~/code/my-repo             # regenerate the repository map
 ```
 
 Nothing is overwritten silently: an existing file gets a `.new` sibling instead,
 unless you pass `--force`.
+
+## Already have your own AGENTS.md?
+
+Start with `kit diff`. It writes nothing and reports, per file, which `##` sections
+and which individual rules the kit has that your file lacks:
+
+```
+~ AGENTS.md
+    missing section: ## Do not read — these burn context and teach nothing
+    missing section: ## Task loop
+    42 line(s) present in kit, absent here — first few:
+      · - Never commit, push, or open a PR unless explicitly asked.
+```
+
+Copy across what you want by hand. The kit deliberately does not merge markdown
+rules: two spliced instruction sets produce contradictions ("use rg" + "use Grep"),
+and a self-contradicting AGENTS.md is worse than an incomplete one — the agent picks
+one at random.
 
 ## What lands in the repo
 

@@ -23,13 +23,16 @@ kit — AI development kit scaffolder
 
 USAGE
   kit init  [repo] [--agents=auto|all|claude,codex,gemini] [--dry-run] [--force]
+  kit diff  [repo]
   kit check [repo]
   kit sync  [repo]
 
 COMMANDS
   init    render the kit into a repo (never overwrites silently)
+  diff    read-only: what the kit has that this repo's files do not.
+          Use this when the repo already has its own AGENTS.md / .ignore.
   check   CI guard: stale map, missing commands, unignored noise
-  sync    refresh only the <!-- kit:begin/end --> managed blocks
+  sync    regenerate the repository map
 
 FLAGS
   --agents=   which agent pointers to emit. auto (default) detects them.
@@ -68,8 +71,8 @@ link() {
   info "+ $shown (pointer file, symlink unavailable)"
 }
 
-render() { # render <template> <dest>
-  local src="$TPL/$1" dest="$2"
+render_raw() { # render_raw <template> -> stdout
+  local src="$TPL/$1"
   [[ -f "$src" ]] || die "missing template: $1"
   sed \
     -e "s|{{PM}}|$PM|g" \
@@ -80,7 +83,11 @@ render() { # render <template> <dest>
     -e "s|{{CMD_TYPECHECK}}|$CMD_TYPECHECK|g" \
     -e "s|{{CMD_BUILD}}|$CMD_BUILD|g" \
     -e "s|{{STACK}}|$STACK|g" \
-    "$src" | emit "$dest"
+    "$src"
+}
+
+render() { # render <template> <dest>
+  render_raw "$1" | emit "$2"
 }
 
 # ── detection ─────────────────────────────────────────────────────────────────
@@ -132,20 +139,45 @@ wants() { [[ " $WANT " == *" $1 "* ]]; }
 
 # Echo "<dir>:<template>" for every module dir that actually holds code.
 detect_modules() {
-  local d
-  for d in apps/* packages/* services/* libs/*; do
-    [[ -d "$REPO/$d" ]] || continue
-    if   [[ -d "$REPO/$d/src/components" || -f "$REPO/$d/index.html" || -f "$REPO/$d/vite.config.ts" || -f "$REPO/$d/next.config.js" || -f "$REPO/$d/next.config.ts" ]]; then
-      echo "$d:AGENTS.frontend.md"
-    elif [[ $d == packages/* || $d == libs/* ]]; then
-      echo "$d:AGENTS.packages.md"
+  # Globs must expand against $REPO, not $PWD — kit is normally run from elsewhere.
+  local abs rel
+  for abs in "$REPO"/apps/* "$REPO"/packages/* "$REPO"/services/* "$REPO"/libs/*; do
+    [[ -d "$abs" ]] || continue
+    rel="${abs#"$REPO"/}"
+    if   [[ -d "$abs/src/components" || -f "$abs/index.html" || -f "$abs/vite.config.ts" || -f "$abs/next.config.js" || -f "$abs/next.config.ts" ]]; then
+      echo "$rel:AGENTS.frontend.md"
+    elif [[ $rel == packages/* || $rel == libs/* ]]; then
+      echo "$rel:AGENTS.packages.md"
     else
-      echo "$d:AGENTS.backend.md"
+      echo "$rel:AGENTS.backend.md"
     fi
   done
-  for d in infra terraform deploy ops .github; do
-    if [[ -d "$REPO/$d" ]]; then echo "$d:AGENTS.infra.md"; fi
+  for rel in infra terraform deploy ops .github; do
+    if [[ -d "$REPO/$rel" ]]; then echo "$rel:AGENTS.infra.md"; fi
   done
+  return 0
+}
+
+# Single source of truth for what the kit renders: "group|template|repo-relative dest".
+# Both `init` and `diff` read this, so they can never drift apart.
+# Requires detect_agents to have run (uses WANT).
+targets() {
+  echo "Canon|AGENTS.root.md|AGENTS.md"
+  echo "Canon|ignore|.ignore"
+  echo "Canon|gitattributes|.gitattributes"
+  echo "Docs|docs/coding-guidelines.md|docs/coding-guidelines.md"
+  echo "Docs|docs/context-strategy.md|docs/context-strategy.md"
+  while IFS=: read -r d tpl; do
+    [[ -z "$d" ]] && continue
+    echo "Modules|$tpl|$d/AGENTS.md"
+  done < <(detect_modules)
+  if wants claude; then
+    echo "Agent adapters|claude/CLAUDE.md|CLAUDE.md"
+    echo "Agent adapters|claude/settings.json|.claude/settings.json"
+  fi
+  if wants gemini; then
+    echo "Agent adapters|gemini/settings.json|.gemini/settings.json"
+  fi
   return 0
 }
 
@@ -193,35 +225,19 @@ cmd_init() {
   info "agents:  ${WANT# }"
   if [[ $DRY -eq 1 ]]; then info "MODE:    dry-run (nothing written)"; fi
 
-  head_ "Canon"
-  render AGENTS.root.md "$REPO/AGENTS.md"
-  render ignore         "$REPO/.ignore"
-  render gitattributes  "$REPO/.gitattributes"
+  local group="" g tpl dest
+  while IFS='|' read -r g tpl dest; do
+    if [[ "$g" != "$group" ]]; then head_ "$g"; group="$g"; fi
+    render "$tpl" "$REPO/$dest"
+    # every nested AGENTS.md gets a sibling CLAUDE.md symlink
+    if [[ "$dest" == */AGENTS.md ]] && wants claude; then
+      link AGENTS.md CLAUDE.md "$REPO/$(dirname "$dest")"
+    fi
+  done < <(targets)
 
-  head_ "Docs"
-  render docs/coding-guidelines.md "$REPO/docs/coding-guidelines.md"
-  render docs/context-strategy.md  "$REPO/docs/context-strategy.md"
+  head_ "Generated"
   gen_map
-
-  head_ "Modules"
-  local any=0
-  while IFS=: read -r d tpl; do
-    [[ -z "$d" ]] && continue
-    any=1
-    render "$tpl" "$REPO/$d/AGENTS.md"
-    wants claude && link AGENTS.md CLAUDE.md "$REPO/$d"
-  done < <(detect_modules)
-  if [[ $any -eq 0 ]]; then info "(no module dirs found — root AGENTS.md only)"; fi
-
-  head_ "Agent adapters"
-  if wants claude; then
-    render claude/CLAUDE.md     "$REPO/CLAUDE.md"
-    render claude/settings.json "$REPO/.claude/settings.json"
-  fi
-  if wants gemini; then
-    render gemini/settings.json "$REPO/.gemini/settings.json"
-    link AGENTS.md GEMINI.md "$REPO"
-  fi
+  if wants gemini; then link AGENTS.md GEMINI.md "$REPO"; fi
   if wants codex; then info "= codex reads AGENTS.md natively (no adapter needed)"; fi
 
   head_ "Next"
@@ -229,6 +245,76 @@ cmd_init() {
   info "2. review .ignore against your generated/vendored paths"
   info "3. wire \`kit check\` into CI so the kit cannot rot"
   if [[ $DRY -eq 0 ]]; then info "4. review *.new files if any, then delete them"; fi
+  return 0
+}
+
+# Report what the kit would ADD to a repo that already has its own context files.
+# Never writes anything — this is the read-only counterpart to `init` for repos that
+# are already set up and must not be clobbered.
+cmd_diff() {
+  detect_stack; detect_agents
+  set +o pipefail
+  local tmp; tmp="$(mktemp -d)"
+  trap 'rm -rf "$tmp"' RETURN
+
+  head_ "Detected"
+  info "stack:  $STACK"
+  info "agents: ${WANT# }"
+  info "MODE:   diff (read-only, nothing is written)"
+
+  local g tpl dest group="" total=0
+  while IFS='|' read -r g tpl dest; do
+    if [[ "$g" != "$group" ]]; then head_ "$g"; group="$g"; fi
+
+    if [[ ! -e "$REPO/$dest" ]]; then
+      printf '  \033[32m+ %s\033[0m — absent, kit would add it whole\n' "$dest"
+      total=$((total + 1)); continue
+    fi
+
+    render_raw "$tpl" > "$tmp/new"
+
+    # Which "## " sections does the kit have that this repo's file lacks?
+    local missing_sections
+    missing_sections="$(comm -23 \
+      <(grep -E '^##+ ' "$tmp/new"      | sed 's/[[:space:]]*$//' | sort -u) \
+      <(grep -E '^##+ ' "$REPO/$dest"   | sed 's/[[:space:]]*$//' | sort -u))"
+
+    # Which substantive lines are in the kit version but nowhere in the repo's file?
+    # Headings, blank lines and table rules are excluded as structural noise.
+    local missing_lines n_lines
+    missing_lines="$(grep -vE '^\s*$|^#|^\|[-: |]*\|$' "$tmp/new" \
+      | sed 's/^[[:space:]]*//; s/[[:space:]]*$//' | sort -u \
+      | while IFS= read -r l; do
+          [[ -z "$l" ]] && continue
+          grep -qxF -- "$l" <(sed 's/^[[:space:]]*//; s/[[:space:]]*$//' "$REPO/$dest") || printf '%s\n' "$l"
+        done)"
+    n_lines="$(printf '%s' "$missing_lines" | grep -c . || true)"
+
+    if [[ -z "$missing_sections" && "$n_lines" -eq 0 ]]; then
+      printf '  \033[2m= %s — already covers everything the kit has\033[0m\n' "$dest"
+      continue
+    fi
+
+    total=$((total + 1))
+    printf '  \033[33m~ %s\033[0m\n' "$dest"
+    if [[ -n "$missing_sections" ]]; then
+      printf '%s\n' "$missing_sections" | sed 's/^/      missing section: /'
+    fi
+    if [[ "$n_lines" -gt 0 ]]; then
+      printf '      %s line(s) present in kit, absent here — first few:\n' "$n_lines"
+      printf '%s\n' "$missing_lines" | head -6 | cut -c1-88 | sed 's/^/        · /'
+    fi
+  done < <(targets)
+
+  head_ "Summary"
+  if [[ $total -eq 0 ]]; then
+    info "nothing to add — this repo already covers the kit"
+  else
+    info "$total file(s) where the kit has something you do not"
+    info "copy across by hand; the kit does not merge markdown rules automatically"
+    info "(conflicting instructions are worse than missing ones)"
+  fi
+  set -o pipefail
   return 0
 }
 
@@ -296,6 +382,7 @@ git -C "$REPO" rev-parse --git-dir >/dev/null 2>&1 || die "not a git repository:
 
 case "$CMD" in
   init)  cmd_init ;;
+  diff)  cmd_diff ;;
   check) cmd_check ;;
   sync)  cmd_sync ;;
   help|-h|--help) usage ;;
