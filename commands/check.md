@@ -1,9 +1,10 @@
 ---
 description: Verify this repo's agent context layer is present and not stale
-allowed-tools: Bash(~/dev/ai-dev-kit/bin/kit:*), Read
+argument-hint: "[repo path]"
+allowed-tools: Bash(kit:*), Read
 ---
 
-Run `~/dev/ai-dev-kit/bin/kit check $ARGUMENTS`.
+Run `kit check $ARGUMENTS`.
 
 Report each failure with the concrete fix:
 - stale repository map → `kit sync`

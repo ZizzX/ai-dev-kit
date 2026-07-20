@@ -1,10 +1,10 @@
 ---
 description: Show what the kit would add to a repo that already has its own agent files
 argument-hint: "[repo path]"
-allowed-tools: Bash(~/dev/ai-dev-kit/bin/kit:*), Read
+allowed-tools: Bash(kit:*), Read
 ---
 
-Run `~/dev/ai-dev-kit/bin/kit diff $ARGUMENTS`. It writes nothing.
+Run `kit diff $ARGUMENTS`. It writes nothing.
 
 Then help the user decide what is actually worth adopting:
 

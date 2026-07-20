@@ -1,0 +1,14 @@
+{
+  "name": "ai-dev-kit",
+  "owner": { "name": "ZizzX" },
+  "description": "Portable agent context layer — one canonical AGENTS.md, thin pointers per agent",
+  "plugins": [
+    {
+      "name": "ai-dev-kit",
+      "source": "./",
+      "description": "Scaffolds a shared AGENTS.md context layer for Claude, Codex, and Gemini into any repo",
+      "license": "MIT",
+      "tags": ["agents", "context", "tokens", "scaffolding"]
+    }
+  ]
+}

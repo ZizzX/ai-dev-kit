@@ -1,6 +1,11 @@
 {
   "name": "ai-dev-kit",
+  "displayName": "AI Dev Kit",
   "version": "0.1.0",
   "description": "Scaffolds a shared AGENTS.md context layer for Claude, Codex, and Gemini into any repo",
-  "author": { "name": "a.isapov" }
+  "author": { "name": "ZizzX" },
+  "homepage": "https://github.com/ZizzX/ai-dev-kit",
+  "repository": "https://github.com/ZizzX/ai-dev-kit",
+  "license": "MIT",
+  "keywords": ["agents", "context", "tokens", "scaffolding", "monorepo"]
 }
