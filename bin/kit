@@ -182,7 +182,20 @@ targets() {
 }
 
 # ── repository map ────────────────────────────────────────────────────────────
-map_hash() { git -C "$REPO" ls-files | awk -F/ 'NF>1{print $1"/"$2} NF==1{print}' | sort -u | shasum | cut -c1-12; }
+# macOS ships shasum (perl), most Linux images ship sha1sum (coreutils), rarely both.
+hash_stdin() {
+  if   command -v shasum   >/dev/null 2>&1; then shasum
+  elif command -v sha1sum  >/dev/null 2>&1; then sha1sum
+  elif command -v md5sum   >/dev/null 2>&1; then md5sum
+  elif command -v cksum    >/dev/null 2>&1; then cksum
+  else die "need one of: shasum, sha1sum, md5sum, cksum"
+  fi
+}
+
+map_hash() {
+  git -C "$REPO" ls-files | awk -F/ 'NF>1{print $1"/"$2} NF==1{print}' | sort -u \
+    | hash_stdin | tr -dc '0-9a-f' | cut -c1-12
+}
 
 gen_map() {
   # head/grep legitimately exit non-zero here (SIGPIPE, no match) — pipefail would
