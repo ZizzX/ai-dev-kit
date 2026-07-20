@@ -1,0 +1,25 @@
+# Keeps generated noise out of `git diff` — the single largest source of wasted
+# tokens during review. Marked files still ship; they just stop showing up as diff.
+
+* text=auto
+
+pnpm-lock.yaml        linguist-generated=true -diff
+package-lock.json     linguist-generated=true -diff
+yarn.lock             linguist-generated=true -diff
+bun.lockb             binary
+poetry.lock           linguist-generated=true -diff
+Cargo.lock            linguist-generated=true -diff
+go.sum                linguist-generated=true -diff
+
+**/__generated__/**   linguist-generated=true -diff
+**/*.gen.*            linguist-generated=true -diff
+*.pb.go               linguist-generated=true -diff
+
+**/__snapshots__/**   linguist-generated=true -diff
+*.snap                linguist-generated=true -diff
+
+dist/**               linguist-generated=true -diff
+build/**              linguist-generated=true -diff
+*.min.js              linguist-generated=true -diff
+*.min.css             linguist-generated=true -diff
+*.map                 linguist-generated=true -diff

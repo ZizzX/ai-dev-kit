@@ -1,0 +1,75 @@
+# .ignore — read by ripgrep and fd, and therefore by every agent that shells out.
+# This is NOT .gitignore. Files here may be committed and still be context poison.
+# Anything listed here is invisible to `rg` / `fd` unless -uu is passed.
+
+# ── dependencies ──────────────────────────────────────────────────────────────
+node_modules/
+vendor/
+.venv/
+venv/
+.pnpm-store/
+
+# ── lockfiles (committed, but never worth reading) ────────────────────────────
+pnpm-lock.yaml
+package-lock.json
+yarn.lock
+bun.lockb
+poetry.lock
+Cargo.lock
+go.sum
+
+# ── build output ──────────────────────────────────────────────────────────────
+dist/
+build/
+out/
+.next/
+.nuxt/
+.turbo/
+.svelte-kit/
+target/
+*.tsbuildinfo
+
+# ── generated code ────────────────────────────────────────────────────────────
+**/__generated__/
+**/*.gen.*
+**/generated/
+*.pb.go
+*_pb2.py
+schema.graphql
+
+# ── tests artifacts ───────────────────────────────────────────────────────────
+coverage/
+.nyc_output/
+**/__snapshots__/
+*.snap
+playwright-report/
+test-results/
+
+# ── minified / sourcemaps ─────────────────────────────────────────────────────
+*.min.js
+*.min.css
+*.map
+
+# ── binaries and media ────────────────────────────────────────────────────────
+*.png
+*.jpg
+*.jpeg
+*.gif
+*.webp
+*.ico
+*.pdf
+*.woff
+*.woff2
+*.ttf
+*.mp4
+*.zip
+*.tar.gz
+
+# ── local noise ───────────────────────────────────────────────────────────────
+.DS_Store
+*.log
+.cache/
+tmp/
+
+# ── keep visible: uncomment to re-expose something above ──────────────────────
+# !src/generated/api-types.ts

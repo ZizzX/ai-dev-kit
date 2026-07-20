@@ -1,0 +1,303 @@
+#!/usr/bin/env bash
+# kit — portable AI development kit scaffolder.
+# Renders one canonical AGENTS.md plus thin per-agent pointers into a repo.
+set -euo pipefail
+
+KIT_HOME="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+TPL="$KIT_HOME/templates"
+
+REPO=""
+AGENTS_OPT="auto"
+DRY=0
+FORCE=0
+CMD=""
+
+# ── shared helpers ────────────────────────────────────────────────────────────
+die()  { printf '\033[31merror:\033[0m %s\n' "$*" >&2; exit 1; }
+info() { printf '  %s\n' "$*"; }
+head_() { printf '\n\033[1m%s\033[0m\n' "$*"; }
+
+usage() {
+  cat <<'EOF'
+kit — AI development kit scaffolder
+
+USAGE
+  kit init  [repo] [--agents=auto|all|claude,codex,gemini] [--dry-run] [--force]
+  kit check [repo]
+  kit sync  [repo]
+
+COMMANDS
+  init    render the kit into a repo (never overwrites silently)
+  check   CI guard: stale map, missing commands, unignored noise
+  sync    refresh only the <!-- kit:begin/end --> managed blocks
+
+FLAGS
+  --agents=   which agent pointers to emit. auto (default) detects them.
+  --dry-run   print the plan, write nothing
+  --force     overwrite existing files instead of writing a .new sibling
+EOF
+}
+
+# Write $2 (content on stdin) to $1, honouring --dry-run / --force.
+emit() {
+  local dest="$1" body; body="$(cat)"
+  local rel="${dest#"$REPO"/}"
+  if [[ -e "$dest" && $FORCE -eq 0 ]]; then
+    if [[ "$(cat "$dest")" == "$body" ]]; then info "= $rel (unchanged)"; return; fi
+    if [[ $DRY -eq 1 ]]; then info "~ $rel (exists -> would write $rel.new)"; return; fi
+    printf '%s\n' "$body" > "$dest.new"
+    info "~ $rel (exists -> wrote $rel.new)"
+    return
+  fi
+  if [[ $DRY -eq 1 ]]; then info "+ $rel"; return; fi
+  mkdir -p "$(dirname "$dest")"
+  printf '%s\n' "$body" > "$dest"
+  info "+ $rel"
+}
+
+# Symlink $2 -> $1 inside the same directory. Falls back to a pointer file.
+link() {
+  local target="$1" name="$2" dir="$3"
+  local dest="$dir/$name" rel="${dir#"$REPO"/}"
+  [[ "$rel" == "$dir" ]] && rel=""
+  local shown="${rel:+$rel/}$name"
+  if [[ -e "$dest" || -L "$dest" ]]; then info "= $shown (exists)"; return; fi
+  if [[ $DRY -eq 1 ]]; then info "+ $shown -> $target"; return; fi
+  ln -s "$target" "$dest" 2>/dev/null && { info "+ $shown -> $target"; return; }
+  printf '@%s\n' "$target" > "$dest"   # Windows / no-symlink fallback
+  info "+ $shown (pointer file, symlink unavailable)"
+}
+
+render() { # render <template> <dest>
+  local src="$TPL/$1" dest="$2"
+  [[ -f "$src" ]] || die "missing template: $1"
+  sed \
+    -e "s|{{PM}}|$PM|g" \
+    -e "s|{{PM_INSTALL}}|$PM_INSTALL|g" \
+    -e "s|{{CMD_DEV}}|$CMD_DEV|g" \
+    -e "s|{{CMD_TEST}}|$CMD_TEST|g" \
+    -e "s|{{CMD_LINT}}|$CMD_LINT|g" \
+    -e "s|{{CMD_TYPECHECK}}|$CMD_TYPECHECK|g" \
+    -e "s|{{CMD_BUILD}}|$CMD_BUILD|g" \
+    -e "s|{{STACK}}|$STACK|g" \
+    "$src" | emit "$dest"
+}
+
+# ── detection ─────────────────────────────────────────────────────────────────
+detect_stack() {
+  PM="" PM_INSTALL="" STACK=""
+  CMD_DEV="TODO" CMD_TEST="TODO" CMD_LINT="TODO" CMD_TYPECHECK="TODO" CMD_BUILD="TODO"
+
+  if   [[ -f "$REPO/pnpm-lock.yaml"     ]]; then PM=pnpm; PM_INSTALL="pnpm i --frozen-lockfile"
+  elif [[ -f "$REPO/bun.lockb"          ]]; then PM=bun;  PM_INSTALL="bun install --frozen-lockfile"
+  elif [[ -f "$REPO/yarn.lock"          ]]; then PM=yarn; PM_INSTALL="yarn install --immutable"
+  elif [[ -f "$REPO/package-lock.json"  ]]; then PM=npm;  PM_INSTALL="npm ci"
+  fi
+
+  if [[ -f "$REPO/package.json" && -n "$PM" ]]; then
+    local runner="$PM run"; [[ $PM == npm ]] && runner="npm run"
+    for s in dev test lint typecheck build; do
+      if node -e "process.exit(require('$REPO/package.json').scripts?.['$s']?0:1)" 2>/dev/null; then
+        local var="CMD_$(printf '%s' "$s" | tr '[:lower:]' '[:upper:]')"
+        printf -v "$var" '%s %s' "$runner" "$s"
+      fi
+    done
+    STACK="Node/TypeScript ($PM)"
+  fi
+
+  [[ -f "$REPO/go.mod" ]] && { STACK="${STACK:+$STACK · }Go"
+    CMD_TEST="go test ./..."; CMD_BUILD="go build ./..."; CMD_LINT="golangci-lint run"; }
+  [[ -f "$REPO/pyproject.toml" ]] && { STACK="${STACK:+$STACK · }Python"
+    [[ $CMD_TEST == TODO ]] && CMD_TEST="pytest"; [[ $CMD_LINT == TODO ]] && CMD_LINT="ruff check"; }
+  [[ -f "$REPO/Cargo.toml" ]] && { STACK="${STACK:+$STACK · }Rust"
+    CMD_TEST="cargo test"; CMD_BUILD="cargo build"; CMD_LINT="cargo clippy"; }
+
+  : "${STACK:=TODO — fill in}"
+  : "${PM:=n/a}" ; : "${PM_INSTALL:=TODO}"
+  return 0
+}
+
+detect_agents() {
+  if [[ $AGENTS_OPT == all ]]; then WANT="claude codex gemini"; return; fi
+  if [[ $AGENTS_OPT != auto ]]; then WANT="${AGENTS_OPT//,/ }"; return; fi
+  WANT=""
+  [[ -d "$REPO/.claude" || -d "$HOME/.claude" ]] && WANT="$WANT claude"
+  [[ -f "$REPO/AGENTS.md" || -d "$HOME/.codex" ]] && WANT="$WANT codex"
+  [[ -d "$REPO/.gemini" || -d "$HOME/.gemini" ]] && WANT="$WANT gemini"
+  if [[ -z "${WANT// /}" ]]; then WANT="claude codex gemini"; fi
+  return 0
+}
+
+wants() { [[ " $WANT " == *" $1 "* ]]; }
+
+# Echo "<dir>:<template>" for every module dir that actually holds code.
+detect_modules() {
+  local d
+  for d in apps/* packages/* services/* libs/*; do
+    [[ -d "$REPO/$d" ]] || continue
+    if   [[ -d "$REPO/$d/src/components" || -f "$REPO/$d/index.html" || -f "$REPO/$d/vite.config.ts" || -f "$REPO/$d/next.config.js" || -f "$REPO/$d/next.config.ts" ]]; then
+      echo "$d:AGENTS.frontend.md"
+    elif [[ $d == packages/* || $d == libs/* ]]; then
+      echo "$d:AGENTS.packages.md"
+    else
+      echo "$d:AGENTS.backend.md"
+    fi
+  done
+  for d in infra terraform deploy ops .github; do
+    if [[ -d "$REPO/$d" ]]; then echo "$d:AGENTS.infra.md"; fi
+  done
+  return 0
+}
+
+# ── repository map ────────────────────────────────────────────────────────────
+map_hash() { git -C "$REPO" ls-files | awk -F/ 'NF>1{print $1"/"$2} NF==1{print}' | sort -u | shasum | cut -c1-12; }
+
+gen_map() {
+  # head/grep legitimately exit non-zero here (SIGPIPE, no match) — pipefail would
+  # turn those into a fatal error, so it is off for the duration of this function.
+  set +o pipefail
+  local h; h="$(map_hash)"
+  {
+    echo "<!-- kit:generated hash=$h — regenerate with \`kit sync\`; do not edit by hand -->"
+    echo "# Repository map"
+    echo
+    echo "Stack: $STACK"
+    echo
+    echo '## Top-level'
+    echo '```'
+    git -C "$REPO" ls-files | awk -F/ 'NF>1{print $1"/"} NF==1{print}' | sort -u | head -40
+    echo '```'
+    echo
+    echo '## Modules'
+    detect_modules | while IFS=: read -r d _; do
+      printf -- '- `%s` — %s files\n' "$d" "$(git -C "$REPO" ls-files "$d" | wc -l | tr -d ' ')"
+    done
+    echo
+    echo '## Entry points'
+    git -C "$REPO" ls-files \
+      | grep -Ei '(^|/)(main|index|app|server|cli)\.(ts|tsx|js|mjs|go|py|rs)$' \
+      | head -20 | sed 's|^|- `|; s|$|`|' || true
+  } | emit "$REPO/docs/repository-map.md"
+  set -o pipefail
+  return 0
+}
+
+# ── commands ──────────────────────────────────────────────────────────────────
+cmd_init() {
+  detect_stack; detect_agents
+
+  head_ "Detected"
+  info "stack:   $STACK"
+  info "install: $PM_INSTALL"
+  info "test:    $CMD_TEST"
+  info "agents:  ${WANT# }"
+  if [[ $DRY -eq 1 ]]; then info "MODE:    dry-run (nothing written)"; fi
+
+  head_ "Canon"
+  render AGENTS.root.md "$REPO/AGENTS.md"
+  render ignore         "$REPO/.ignore"
+  render gitattributes  "$REPO/.gitattributes"
+
+  head_ "Docs"
+  render docs/coding-guidelines.md "$REPO/docs/coding-guidelines.md"
+  render docs/context-strategy.md  "$REPO/docs/context-strategy.md"
+  gen_map
+
+  head_ "Modules"
+  local any=0
+  while IFS=: read -r d tpl; do
+    [[ -z "$d" ]] && continue
+    any=1
+    render "$tpl" "$REPO/$d/AGENTS.md"
+    wants claude && link AGENTS.md CLAUDE.md "$REPO/$d"
+  done < <(detect_modules)
+  if [[ $any -eq 0 ]]; then info "(no module dirs found — root AGENTS.md only)"; fi
+
+  head_ "Agent adapters"
+  if wants claude; then
+    render claude/CLAUDE.md     "$REPO/CLAUDE.md"
+    render claude/settings.json "$REPO/.claude/settings.json"
+  fi
+  if wants gemini; then
+    render gemini/settings.json "$REPO/.gemini/settings.json"
+    link AGENTS.md GEMINI.md "$REPO"
+  fi
+  if wants codex; then info "= codex reads AGENTS.md natively (no adapter needed)"; fi
+
+  head_ "Next"
+  info "1. fill every TODO in AGENTS.md — wrong commands cost more than no commands"
+  info "2. review .ignore against your generated/vendored paths"
+  info "3. wire \`kit check\` into CI so the kit cannot rot"
+  if [[ $DRY -eq 0 ]]; then info "4. review *.new files if any, then delete them"; fi
+  return 0
+}
+
+cmd_check() {
+  detect_stack
+  local fail=0
+
+  head_ "check: canon present"
+  for f in AGENTS.md .ignore docs/repository-map.md; do
+    if [[ -f "$REPO/$f" ]]; then info "ok   $f"; else info "FAIL $f missing"; fail=1; fi
+  done
+
+  head_ "check: repository map freshness"
+  if [[ -f "$REPO/docs/repository-map.md" ]]; then
+    local want got
+    want="$(map_hash)"
+    got="$(head -1 "$REPO/docs/repository-map.md" | sed -n 's/.*hash=\([a-f0-9]*\).*/\1/p')"
+    if [[ "$want" == "$got" ]]; then info "ok   map matches tree"
+    else info "FAIL map stale (tree=$want map=${got:-none}) — run \`kit sync\`"; fail=1; fi
+  fi
+
+  head_ "check: AGENTS.md commands resolve"
+  if [[ -f "$REPO/AGENTS.md" ]]; then
+    if grep -q 'TODO' "$REPO/AGENTS.md"; then info "FAIL AGENTS.md still contains TODO"; fail=1
+    else info "ok   no TODO left"; fi
+  fi
+
+  head_ "check: context noise ignored"
+  local noisy=0 p
+  for p in 'node_modules' 'dist' 'coverage' '*.snap' 'pnpm-lock.yaml'; do
+    if [[ -f "$REPO/.ignore" ]] && grep -qF -- "$p" "$REPO/.ignore"; then :; else
+      info "warn '$p' not in .ignore"; noisy=1; fi
+  done
+  [[ $noisy -eq 0 ]] && info "ok   common noise covered"
+
+  echo
+  if [[ $fail -eq 1 ]]; then printf '\033[31mkit check: FAILED\033[0m\n'; exit 1; fi
+  printf '\033[32mkit check: passed\033[0m\n'
+}
+
+cmd_sync() {
+  detect_stack
+  head_ "sync"
+  FORCE=1   # the map is generated, never hand-edited — overwrite rather than emit .new
+  gen_map
+  info "managed blocks: edit templates in $TPL then re-run \`kit init --force\`"
+}
+
+# ── arg parsing ───────────────────────────────────────────────────────────────
+[[ $# -eq 0 ]] && { usage; exit 0; }
+CMD="$1"; shift
+for a in "$@"; do
+  case "$a" in
+    --agents=*) AGENTS_OPT="${a#*=}" ;;
+    --dry-run)  DRY=1 ;;
+    --force)    FORCE=1 ;;
+    -h|--help)  usage; exit 0 ;;
+    -*)         die "unknown flag: $a" ;;
+    *)          REPO="$a" ;;
+  esac
+done
+[[ -z "$REPO" ]] && REPO="$PWD"
+REPO="$(cd "$REPO" 2>/dev/null && pwd)" || die "no such directory: $REPO"
+git -C "$REPO" rev-parse --git-dir >/dev/null 2>&1 || die "not a git repository: $REPO"
+
+case "$CMD" in
+  init)  cmd_init ;;
+  check) cmd_check ;;
+  sync)  cmd_sync ;;
+  help|-h|--help) usage ;;
+  *) die "unknown command: $CMD (try: kit help)" ;;
+esac

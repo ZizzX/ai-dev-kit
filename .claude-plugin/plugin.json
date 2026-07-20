@@ -1,0 +1,6 @@
+{
+  "name": "ai-dev-kit",
+  "version": "0.1.0",
+  "description": "Scaffolds a shared AGENTS.md context layer for Claude, Codex, and Gemini into any repo",
+  "author": { "name": "a.isapov" }
+}
